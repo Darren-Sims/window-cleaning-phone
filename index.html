@@ -182,7 +182,7 @@
    ===================================================================== */
 
 /* ---------- 1. Basic app settings ---------- */
-const APP = { name: 'Window Cleaning', slug: 'window-cleaning', version: '1.3.3', macDataVersion: 2 };
+const APP = { name: 'Window Cleaning', slug: 'window-cleaning', version: '1.3.4', macDataVersion: 2 };
 const PHONE_SLUG = APP.slug + '-phone';               // marks the files and storage this phone app makes
 const STORE_KEY = PHONE_SLUG + '-data';               // where your round is saved on the phone
 const LOG_KEY = PHONE_SLUG + '-logs';                 // where troubleshooting logs are saved
@@ -425,9 +425,6 @@ function renderBanners() {
   let h = '';
   if (!storageOK) h += '<div class="banner bad"><b>This phone is not letting the app save.</b> Changes will be lost when you close it. Make sure you opened it from the Home Screen and not in a Private tab.</div>';
   if (loadProblem) h += '<div class="banner bad"><b>Your saved round could not be read.</b> It has been kept safely. Load your round from your Mac again (Mac tab). <button class="btn" data-action="dismissLoadProblem">OK</button></div>';
-  // On iPhone, Safari and the Home Screen app keep separate storage, so the round must live in the Home Screen app.
-  if (!isStandalone() && /iPhone|iPad|iPod/.test(navigator.userAgent))
-    h += '<div class="banner info"><b>Add this to your Home Screen first.</b> Tap the Share button <b>⎋</b>, then <b>Add to Home Screen</b>, and open it from there. That version works with no signal and keeps your round safe.</div>';
   const p = pending();
   const oldest = data.visits.reduce((m, v) => (v.ticked || v.date) < m ? (v.ticked || v.date) : m, today());
   if (p.total && oldest < today() && ui.tab !== 'mac')
@@ -533,7 +530,7 @@ function renderMac() {
     (p.total ? '<p>Not on your Mac yet: <b>' + summaryText(p) + '</b>.</p>' : '<p class="muted">Nothing new to send. Everything you\'ve done is on your Mac.</p>') +
     (data.lastSent ? '<p class="small muted">Last sent ' + new Date(data.lastSent).toLocaleString('en-GB') + '.</p>' : '') +
     '<button class="btn primary block" data-action="sendToMac"' + (p.total ? '' : ' disabled') + '>Send to Mac (AirDrop)</button>' +
-    '<p class="small muted">Then on the Mac: <b>Backup &amp; Settings → Bring in from phone…</b> Sending twice is fine: nothing is added twice.</p></div>' +
+    '<p class="small muted">Then on the Mac: <b>Backup &amp; Settings → Bring in from phone…</b> Sending twice is fine.</p></div>' +
     '<div class="card"><h3 style="margin-top:0">💬 Reminder text</h3><p class="small">Tap 💬 on a job to open Messages with this ready to send. ' +
       '<b>{first name}</b> and <b>{day}</b> are filled in for each customer ("tomorrow", "on Thursday"…). You can also use <b>{name}</b> and <b>{date}</b>.</p>' +
       '<textarea id="smsTpl" rows="3" maxlength="500">' + esc(data.smsTemplate || DEFAULT_SMS) + '</textarea>' +
@@ -544,9 +541,9 @@ function renderMac() {
     '<button class="btn block" data-action="loadFromMac">Load from Mac…</button>' +
     '<p class="small muted">Do this after bringing the phone\'s work into the Mac, or when you\'ve changed things on the Mac (moved jobs, new prices…). On the Mac: <b>Backup &amp; Settings → Send to phone</b>.</p></div>' +
     '<details class="card"><summary>How it works</summary>' +
-    '<p class="small">Your round is kept on this phone only. It never goes over the internet. Your Mac and phone swap it as a file, using AirDrop:</p>' +
-    '<ol class="steps small"><li><b>Evening:</b> tap <b>Send to Mac</b>, choose AirDrop and your Mac. On the Mac, click <b>Bring in from phone…</b> and pick the file from Downloads.</li>' +
-    '<li><b>Then:</b> on the Mac click <b>Send to phone</b> and AirDrop the file back. On the iPhone choose <b>Save to Files</b>, then tap <b>Load from Mac…</b> here.</li></ol>' +
+    '<p class="small">Nothing goes over the internet. You swap one file each way, by AirDrop:</p>' +
+    '<ol class="steps small"><li><b>Evening:</b> tap <b>Send to Mac</b> and AirDrop it to your Mac. On the Mac, choose <b>Bring in from phone…</b>.</li>' +
+    '<li><b>Then:</b> on the Mac, choose <b>Send to phone</b> and AirDrop it back. On the iPhone, choose <b>Save to Files</b>, then tap <b>Load from Mac…</b> here.</li></ol>' +
     '<p class="small">The phone checks that the Mac file includes everything you ticked off before it replaces anything. If it doesn\'t, it warns you first.</p>' +
     '<p class="small">This app is only the round. Payments history, reports and the Year Summary stay on the Mac.</p></details>' +
     '<details class="card"><summary>Troubleshooting log</summary><p class="small">If something goes wrong, copy this and send it with a description. It contains no names, addresses, phone numbers, notes or amounts.</p>' +
