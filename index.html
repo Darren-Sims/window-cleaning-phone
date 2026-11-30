@@ -182,7 +182,7 @@
    ===================================================================== */
 
 /* ---------- 1. Basic app settings ---------- */
-const APP = { name: 'Window Cleaning', slug: 'window-cleaning', version: '1.3.4', macDataVersion: 2 };
+const APP = { name: 'Window Cleaning', slug: 'window-cleaning', version: '1.4.0', macDataVersion: 2 };
 const PHONE_SLUG = APP.slug + '-phone';               // marks the files and storage this phone app makes
 const STORE_KEY = PHONE_SLUG + '-data';               // where your round is saved on the phone
 const LOG_KEY = PHONE_SLUG + '-logs';                 // where troubleshooting logs are saved
@@ -530,7 +530,7 @@ function renderMac() {
     (p.total ? '<p>Not on your Mac yet: <b>' + summaryText(p) + '</b>.</p>' : '<p class="muted">Nothing new to send. Everything you\'ve done is on your Mac.</p>') +
     (data.lastSent ? '<p class="small muted">Last sent ' + new Date(data.lastSent).toLocaleString('en-GB') + '.</p>' : '') +
     '<button class="btn primary block" data-action="sendToMac"' + (p.total ? '' : ' disabled') + '>Send to Mac (AirDrop)</button>' +
-    '<p class="small muted">Then on the Mac: <b>Backup &amp; Settings → Bring in from phone…</b> Sending twice is fine.</p></div>' +
+    '<p class="small muted">Then on the Mac: <b>Backup &amp; Settings → Bring in from phone…</b> It makes the round to AirDrop back straight away. Sending twice is fine.</p></div>' +
     '<div class="card"><h3 style="margin-top:0">💬 Reminder text</h3><p class="small">Tap 💬 on a job to open Messages with this ready to send. ' +
       '<b>{first name}</b> and <b>{day}</b> are filled in for each customer ("tomorrow", "on Thursday"…). You can also use <b>{name}</b> and <b>{date}</b>.</p>' +
       '<textarea id="smsTpl" rows="3" maxlength="500">' + esc(data.smsTemplate || DEFAULT_SMS) + '</textarea>' +
@@ -539,12 +539,12 @@ function renderMac() {
     '<div class="card"><h3 style="margin-top:0">2. Load your round from the Mac</h3>' +
     '<p>' + (data.fromMac ? 'This phone has your round from the Mac made <b>' + esc(new Date(data.fromMac).toLocaleString('en-GB')) + '</b>.' : 'Your round hasn\'t been loaded from the Mac yet.') + '</p>' +
     '<button class="btn block" data-action="loadFromMac">Load from Mac…</button>' +
-    '<p class="small muted">Do this after bringing the phone\'s work into the Mac, or when you\'ve changed things on the Mac (moved jobs, new prices…). On the Mac: <b>Backup &amp; Settings → Send to phone</b>.</p></div>' +
+    '<p class="small muted">Do this when the Mac sends the round back, or after you\'ve changed things on the Mac (moved jobs, new prices…). Anything you did on this phone that the Mac doesn\'t have yet is kept.</p></div>' +
     '<details class="card"><summary>How it works</summary>' +
     '<p class="small">Nothing goes over the internet. You swap one file each way, by AirDrop:</p>' +
     '<ol class="steps small"><li><b>Evening:</b> tap <b>Send to Mac</b> and AirDrop it to your Mac. On the Mac, choose <b>Bring in from phone…</b>.</li>' +
-    '<li><b>Then:</b> on the Mac, choose <b>Send to phone</b> and AirDrop it back. On the iPhone, choose <b>Save to Files</b>, then tap <b>Load from Mac…</b> here.</li></ol>' +
-    '<p class="small">The phone checks that the Mac file includes everything you ticked off before it replaces anything. If it doesn\'t, it warns you first.</p>' +
+    '<li><b>Then:</b> the Mac makes the round for the phone straight away. AirDrop it back, choose <b>Save to Files</b>, then tap <b>Load from Mac…</b> here.</li></ol>' +
+    '<p class="small">If you tick off more jobs before loading the Mac\'s file, they\'re kept on the phone. They go to the Mac with your next Send to Mac.</p>' +
     '<p class="small">This app is only the round. Payments history, reports and the Year Summary stay on the Mac.</p></details>' +
     '<details class="card"><summary>Troubleshooting log</summary><p class="small">If something goes wrong, copy this and send it with a description. It contains no names, addresses, phone numbers, notes or amounts.</p>' +
     '<textarea class="log" id="logBox" readonly>' + esc(Log.text()) + '</textarea><button class="btn block" data-action="copyLog" style="margin-top:8px">Copy log</button></details>' +
@@ -785,6 +785,38 @@ function roundFromBackup(obj) {
   });
   return d;
 }
+// Work done on this phone that the Mac's file doesn't have yet (sent after the Mac made its file, or never sent).
+// It's copied onto the new round so nothing is lost, whichever order the files were swapped in.
+// Only cleans/payments for customers the Mac has taken off the round can't be kept.
+function keepUnsent(next, obj) {
+  const macVisits = new Set(obj.visits.map(v => v.id)), macPays = new Set(obj.payments.map(p => p.id));
+  const byId = new Map(next.customers.map(c => [c.id, c]));
+  const k = { done: 0, skipped: 0, payments: 0, paid: 0, newCust: 0, located: 0, total: 0, lost: 0 };
+  data.customers.forEach(c => {   // customers added on this phone that the Mac hasn't got yet
+    if (c.phoneNew && !obj.customers.some(m => m.id === c.id)) { const copy = JSON.parse(JSON.stringify(c)); next.customers.push(copy); byId.set(c.id, copy); k.newCust++; }
+  });
+  data.visits.forEach(v => {
+    if (macVisits.has(v.id)) return;
+    const c = byId.get(v.customerId), mine = findCustomer(v.customerId);
+    if (!c) return k.lost++;
+    next.visits.push(v); if (v.status === 'done') k.done++; else k.skipped++;
+    if (mine && isDate(mine.nextDue)) c.nextDue = mine.nextDue;   // the phone's due date follows on from this clean
+    delete c.texted;
+  });
+  data.payments.forEach(p => {
+    if (macPays.has(p.id)) return;
+    if (!byId.has(p.customerId)) return k.lost++;
+    next.payments.push(p); k.payments++; k.paid += p.amount;
+  });
+  data.customers.forEach(c => {   // exact spots saved on this phone that the Mac hasn't got yet
+    const n = byId.get(c.id);
+    if (!c.locNew || c.phoneNew || !validLoc(c.loc) || !n) return;
+    if (validLoc(n.loc) && n.loc.lat === c.loc.lat && n.loc.lng === c.loc.lng) return;
+    n.loc = c.loc; n.locNew = true; k.located++;
+  });
+  k.total = k.done + k.skipped + k.payments + k.newCust + k.located;
+  return k;
+}
 function handleMacFile(file) {
   if (!file) return;
   Log.info('load.file.chosen', { sizeBytes: file.size, type: file.type || 'unknown' });
@@ -801,24 +833,21 @@ function handleMacFile(file) {
       return alertSheet("This file can't be used", '<ul>' + errors.slice(0, 5).map(e => '<li>' + esc(e) + '</li>').join('') + '</ul>' +
         (errors.length > 5 ? '<p>…and ' + (errors.length - 5) + ' more.</p>' : '') + '<p>Your round on this phone has not been changed.</p>');
     }
-    // Is everything done on this phone already in the Mac's file? If not, loading would lose it.
-    const macVisits = new Set(obj.visits.map(v => v.id)), macPays = new Set(obj.payments.map(p => p.id)), macCust = new Set(obj.customers.map(c => c.id));
-    const missing = data.visits.filter(v => !macVisits.has(v.id)).length + data.payments.filter(p => !macPays.has(p.id)).length +
-      data.customers.filter(c => c.phoneNew && !macCust.has(c.id)).length +
-      data.customers.filter(c => c.locNew && !c.phoneNew && !obj.customers.some(m => m.id === c.id && validLoc(m.loc) && m.loc.lat === c.loc.lat && m.loc.lng === c.loc.lng)).length;
-    const next = roundFromBackup(obj);
+    const next = roundFromBackup(obj), onMac = next.customers.length;
+    const kept = keepUnsent(next, obj);
     const made = obj.exportedAt ? ' made <b>' + esc(new Date(obj.exportedAt).toLocaleString('en-GB')) + '</b>' : '';
     const older = data.fromMac && obj.exportedAt && obj.exportedAt < data.fromMac;
-    const html = '<p>This file from your Mac' + made + ' has <b>' + plural(next.customers.length, 'customer') + '</b> on the round.</p>' +
+    const html = '<p>This file from your Mac' + made + ' has <b>' + plural(onMac, 'customer') + '</b> on the round.</p>' +
       (older ? '<p class="banner warn">This file is <b>older</b> than the one already on this phone. Check it\'s the newest one in Downloads.</p>' : '') +
-      (missing ? '<p class="banner bad"><b>' + plural(missing, 'thing') + ' you did on this phone ' + (missing === 1 ? "isn't" : "aren't") + ' in this file.</b> ' +
-        'Send your work to the Mac and bring it in there first, then send the round back. If you load this anyway, ' + (missing === 1 ? 'it' : 'they') + ' will be lost.</p>'
-        : (data.visits.length || data.payments.length ? '<p>Everything you did on this phone is included. ✓</p>' : '')) +
+      (kept.total ? '<p class="banner warn"><b>Not on the Mac yet: ' + summaryText(kept) + '.</b> ' + (kept.total === 1 ? 'It stays' : 'They stay') +
+        ' on this phone. Send ' + (kept.total === 1 ? 'it' : 'them') + ' to the Mac next time.</p>' : (data.visits.length || data.payments.length ? '<p>Everything you did on this phone is on the Mac. ✓</p>' : '')) +
+      (kept.lost ? '<p class="banner bad"><b>' + plural(kept.lost, 'thing') + ' you did on this phone belong' + (kept.lost === 1 ? 's' : '') +
+        ' to customers who are no longer on the Mac\'s round,</b> so ' + (kept.lost === 1 ? 'it' : 'they') + ' will be dropped.</p>' : '') +
       '<p>It will replace the round on this phone.</p>';
-    confirmSheet('Load round from Mac?', html, missing ? 'Load anyway and lose ' + (missing === 1 ? 'it' : 'them') : 'Load round', !!missing).then(ok => {
-      if (!ok) { Log.info('load.cancelled', { missing }); return; }
+    confirmSheet('Load round from Mac?', html, kept.lost ? 'Load anyway' : 'Load round', !!kept.lost).then(ok => {
+      if (!ok) { Log.info('load.cancelled', { kept: kept.total, lost: kept.lost }); return; }
       data = next;
-      if (save('load.done', { customers: data.customers.length, lost: missing })) toast('Round loaded: ' + plural(data.customers.length, 'customer') + '.');
+      if (save('load.done', { customers: data.customers.length, kept: kept.total, lost: kept.lost })) toast('Round loaded: ' + plural(data.customers.length, 'customer') + '.');
       ui.day = today(); ui.tab = 'round';
       render();
     });
