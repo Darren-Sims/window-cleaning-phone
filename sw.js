@@ -2,8 +2,8 @@
    It keeps a copy of the app's own files on the phone so the app opens with no signal.
    It only ever stores and fetches the app's files. Your round is never sent anywhere:
    it lives in the phone's storage, which this file doesn't touch. */
-const CACHE = 'wc-phone-1.14.0';   // change this whenever the app's files change
-const FILES = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-512.png'];
+const CACHE = 'wc-phone-1.14.1';   // change this whenever the app's files change
+const FILES = ['./', './manifest.webmanifest', './icon-180.png', './icon-512.png'];
 
 // First visit (or a new version): save the app's files. "reload" makes sure they come fresh from the
 // web address, not from a copy the phone kept earlier (GitHub lets phones keep copies for 10 minutes).
@@ -15,6 +15,12 @@ self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
+// Safari won't show a page that a service worker got through a redirect (the web host sends
+// /index.html on to /). This hands back the same page as a plain response instead.
+async function plain(res) {
+  if (!res || !res.redirected) return res;
+  return new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers });
+}
 // Opening the app: use the saved copy straight away (works offline). If there's signal,
 // quietly check for a newer version of the app's files for next time.
 self.addEventListener('fetch', e => {
@@ -22,8 +28,8 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   e.respondWith(caches.open(CACHE).then(async cache => {
     const saved = await cache.match(req, { ignoreSearch: true });
-    const fresh = fetch(req, { cache: 'no-cache' }).then(res => { if (res.ok) cache.put(req, res.clone()); return res; }).catch(() => null);
-    if (saved) { e.waitUntil(fresh); return saved; }
-    return (await fresh) || new Response('Offline', { status: 503 });
+    const fresh = fetch(req, { cache: 'no-cache' }).then(async res => { if (res.ok && !res.redirected) cache.put(req, res.clone()); return res; }).catch(() => null);
+    if (saved) { e.waitUntil(fresh); return plain(saved); }
+    return plain(await fresh) || new Response('Offline', { status: 503 });
   }));
 });
