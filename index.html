@@ -182,12 +182,13 @@
    ===================================================================== */
 
 /* ---------- 1. Basic app settings ---------- */
-const APP = { name: 'Window Cleaning', slug: 'window-cleaning', version: '1.14.1', macDataVersion: 2 };
+const APP = { name: 'Window Cleaning', slug: 'window-cleaning', version: '1.15.0', macDataVersion: 2 };
 const PHONE_SLUG = APP.slug + '-phone';               // marks the files and storage this phone app makes
 const STORE_KEY = PHONE_SLUG + '-data';               // where your round is saved on the phone
 const LOG_KEY = PHONE_SLUG + '-logs';                 // where troubleshooting logs are saved
 const MAX_LOG_ENTRIES = 500;
-const METHODS = ['Cash', 'Bank transfer', 'Card', 'Cheque', 'Other']; // same list as the Mac app
+const METHODS = ['Bank transfer', 'Card', 'Cash'];
+const DEFAULT_METHOD = 'Bank transfer'; // most customers pay this way // same list as the Mac app
 const DAY_OFFSETS = [-1, 0, 1, 2];                    // the day strip: yesterday, today and the next 2 days
 
 /* ---------- 2. Troubleshooting log ----------
@@ -343,7 +344,7 @@ function pending() {
   const located = data.customers.filter(c => c.locNew && !c.phoneNew).length;
   const done = data.visits.filter(v => v.status === 'done').length;
   return { done, skipped: data.visits.length - done, payments: data.payments.length, newCust, located,
-    paid: data.payments.reduce((s, p) => s + p.amount, 0), total: data.visits.length + data.payments.length + newCust + located };
+    paid: data.payments.reduce((s, p) => s + p.amount + (p.tip || 0), 0), total: data.visits.length + data.payments.length + newCust + located };
 }
 // Reminder text message. The wording can be changed in the settings; these bits are filled in for each customer:
 // {first name}, {name}, {day} ("today", "tomorrow", "on Thursday"…) and {date} ("Thursday 12 November").
@@ -476,13 +477,13 @@ function renderRound() {
   const doneOnMac = ui.day <= t ? active().filter(c => c.last === ui.day && !doneOnDay.some(v => v.customerId === c.id)) : [];
   if (doneOnDay.length || doneOnMac.length) {
     const earned = doneOnDay.reduce((s, v) => s + v.price, 0);
-    const taken = data.payments.filter(p => p.date === ui.day).reduce((s, p) => s + p.amount, 0);
+    const taken = data.payments.filter(p => p.date === ui.day).reduce((s, p) => s + p.amount + (p.tip || 0), 0);
     h += '<h3>Done ' + (ui.day === t ? 'today' : 'yesterday') + (earned ? ' · ' + money(earned) : '') + (taken ? ' · taken ' + money(taken) : '') + '</h3><div class="card"><ul class="done-list">' +
       doneOnMac.map(c => '<li><span class="what"><b>' + esc(c.name) + '</b><br><span class="small muted">Cleaned (recorded on the Mac)</span></span></li>').join('') +
       doneOnDay.slice().reverse().map(v => {
         const c = findCustomer(v.customerId); const p = data.payments.find(x => x.visitId === v.id);
         return '<li><span class="what"><b>' + esc(c ? c.name : '?') + '</b><br><span class="small muted">' +
-          (v.status === 'done' ? 'Cleaned ' + money(v.price) + (p ? ' · paid (' + esc(p.method) + ')' : '') : 'Skipped') + '</span></span>' +
+          (v.status === 'done' ? 'Cleaned ' + money(v.price) + (p ? ' · paid (' + esc(p.method) + (p.tip ? ', + ' + money(p.tip) + ' tip' : '') + ')' : '') : 'Skipped') + '</span></span>' +
           (canUndo(v) ? '<button class="link small" data-action="undoVisit" data-id="' + v.id + '">Undo</button>' : '') + '</li>';
       }).join('') + '</ul></div>';
   }
@@ -593,7 +594,9 @@ function openJob(id) {
     '<button class="btn good block" data-action="markJob" data-status="done" data-id="' + id + '">✓ Done</button>' +
     '<div class="row"><button class="btn primary" data-action="markJob" data-status="donePaid" data-id="' + id + '">✓ Done &amp; paid ' + money(c.price) + '</button></div>' +
     '<label for="j_method" style="margin-top:4px">Paid by</label><select id="j_method">' +
-      METHODS.map(m => '<option' + (m === data.lastMethod ? ' selected' : '') + '>' + m + '</option>').join('') + '</select>' +
+      METHODS.map(m => '<option' + (m === DEFAULT_METHOD ? ' selected' : '') + '>' + m + '</option>').join('') + '</select>' +
+    '<label for="j_tip" style="margin-top:4px">Tip £ <span class="small muted">optional, on top of ' + money(c.price) + '</span></label><input id="j_tip" inputmode="decimal" placeholder="e.g. 2.00">' +
+    '<div class="error-text" id="j_tiperr" style="color:var(--bad)"></div>' +
     '<button class="btn block" data-action="markJob" data-status="skipped" data-id="' + id + '" style="margin-top:12px">Skip this clean</button></div>' +
     '<p class="small muted">Done = cleaned ' + (workDate() < t ? 'yesterday' : 'today') + '. The next clean is booked ' + esc(freqLabel(c)) + ' from then. Skipping books the next one ' + esc(freqLabel(c)) + ' after ' + fmtShort(c.nextDue) + '.</p>';
   openSheet(esc(c.name), h);
@@ -602,16 +605,21 @@ function openJob(id) {
 
 // Records a clean (or skip) made on the phone. Works just like the Mac:
 // done → next clean = today + frequency; skipped → next clean = this due date + frequency.
-function markJob(id, status, method) {
+function markJob(id, status, method, tipText) {
   const c = findCustomer(id); if (!c) return;
+  let tip = 0;
+  if (status === 'donePaid' && String(tipText || '').trim() !== '') {
+    tip = parseMoney(tipText);
+    if (tip === null) { const e = $('#j_tiperr'); if (e) e.textContent = 'Enter the tip like 2 or 2.50, or leave it empty.'; return; }
+  }
   const t = workDate();
   const visit = { id: newId('v'), customerId: c.id, date: t, status: status === 'skipped' ? 'skipped' : 'done',
     price: status === 'skipped' ? 0 : c.price, prevDue: c.nextDue, ticked: today() }; // "ticked" = the day it was ticked off
   data.visits.push(visit);
   c.nextDue = visit.status === 'done' ? nextDate(t, c) : nextDate(c.nextDue, c);
   if (status === 'donePaid' && c.price > 0) {
-    data.lastMethod = METHODS.includes(method) ? method : 'Cash';
-    data.payments.push({ id: newId('p'), customerId: c.id, date: t, amount: c.price, method: data.lastMethod, note: '', visitId: visit.id });
+    data.lastMethod = METHODS.includes(method) ? method : DEFAULT_METHOD;
+    data.payments.push({ id: newId('p'), customerId: c.id, date: t, amount: c.price, method: data.lastMethod, note: '', visitId: visit.id, ...(tip > 0 ? { tip } : {}) });
   }
   closeSheet();
   if (save('visit.' + status, { customer: c.id, visit: visit.id, nextDue: c.nextDue })) {
@@ -869,7 +877,7 @@ const actions = {
   pickDay(id, el) { ui.day = el.dataset.day; render(); },
   openJob(id) { openJob(id); },
   quickDone(id) { markJob(id, 'done'); },
-  markJob(id, el) { markJob(id, el.dataset.status, ($('#j_method') || {}).value); },
+  markJob(id, el) { markJob(id, el.dataset.status, ($('#j_method') || {}).value, ($('#j_tip') || {}).value); },
   undoVisit(id) { undoVisit(id); },
   saveLoc(id) { saveLocation(id); },
   saveSms() {
