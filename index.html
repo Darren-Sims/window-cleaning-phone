@@ -118,6 +118,10 @@
   input, select, textarea { font: inherit; font-size: 16px; /* 16px stops iPhone zooming in */
     width: 100%; padding: 10px 12px; min-height: 46px; border: 1px solid var(--line); border-radius: 10px;
     background: var(--card); color: var(--text); }
+  /* Drop-down lists: our own arrow, with room either side of it */
+  select { -webkit-appearance: none; appearance: none; padding-right: 42px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%235d6b7a' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 14px center; background-size: 12px 8px; }
+  @media (prefers-color-scheme: dark) { select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%239aa8b5' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); } }
   textarea { min-height: 70px; resize: vertical; }
   .hint { font-weight: 400; color: var(--muted); }
   .error-text { color: var(--bad); font-weight: 600; margin-top: 10px; min-height: 1px; }
@@ -182,14 +186,14 @@
    ===================================================================== */
 
 /* ---------- 1. Basic app settings ---------- */
-const APP = { name: 'Window Cleaning', slug: 'window-cleaning', version: '1.15.0', macDataVersion: 2 };
+const APP = { name: 'Window Cleaning', slug: 'window-cleaning', version: '1.19.0', macDataVersion: 2 };
 const PHONE_SLUG = APP.slug + '-phone';               // marks the files and storage this phone app makes
 const STORE_KEY = PHONE_SLUG + '-data';               // where your round is saved on the phone
 const LOG_KEY = PHONE_SLUG + '-logs';                 // where troubleshooting logs are saved
 const MAX_LOG_ENTRIES = 500;
 const METHODS = ['Bank transfer', 'Card', 'Cash'];
 const DEFAULT_METHOD = 'Bank transfer'; // most customers pay this way // same list as the Mac app
-const DAY_OFFSETS = [-1, 0, 1, 2];                    // the day strip: yesterday, today and the next 2 days
+const STRIP_AHEAD = 2;                                // the day strip: yesterday, today and the next 2 working days
 
 /* ---------- 2. Troubleshooting log ----------
    Records what the app does (and any errors) in plain text.
@@ -242,6 +246,9 @@ const today = () => ymd(new Date());
 function parseDate(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); }
 function isDate(s) { if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false; return ymd(parseDate(s)) === s; }
 function addDays(s, n) { const d = parseDate(s); d.setDate(d.getDate() + n); return ymd(d); }
+// No weekend work: a Saturday or Sunday becomes the Monday after (other days are unchanged).
+const isWeekend = s => { const w = parseDate(s).getDay(); return w === 0 || w === 6; };
+function weekdayOn(s) { const w = parseDate(s).getDay(); return w === 6 ? addDays(s, 2) : w === 0 ? addDays(s, 1) : s; }
 function addMonths(s, n) {
   const [y, m, d] = s.split('-').map(Number);
   const lastDay = new Date(y, m - 1 + n + 1, 0).getDate();
@@ -329,11 +336,22 @@ const isConfirmed = c => !!c.confirmed && c.confirmed === c.nextDue;
 const isTexted = c => !!c.texted && c.texted === c.nextDue;
 const byAreaThenAddress = (a, b) =>
   (a.area || '￿').localeCompare(b.area || '￿') || (a.address || '').localeCompare(b.address || '') || a.name.localeCompare(b.name);
-// Jobs to show for a day. Today also includes anything overdue.
+// Jobs to show for a day. The first working day (today, or Monday at the weekend) also includes anything overdue.
 // Yesterday shows only the jobs from yesterday that still haven't been ticked off.
+// A later day shows the jobs due that day, and on a Monday also those due at the weekend.
+const firstWorkDay = () => weekdayOn(today());
 function jobsFor(day) {
-  const t = today();
-  return active().filter(c => day === t ? c.nextDue <= t : c.nextDue === day).sort(byAreaThenAddress);
+  const t = today(), w = firstWorkDay();
+  return active().filter(c => day === w ? c.nextDue <= w : day < t ? c.nextDue === day : c.nextDue > w && weekdayOn(c.nextDue) === day).sort(byAreaThenAddress);
+}
+// The days in the strip: yesterday (unless it was the weekend), today (or Monday at the weekend), then the next working days.
+function stripDays() {
+  const days = [];
+  if (!isWeekend(yesterday())) days.push(yesterday());
+  let d = firstWorkDay();
+  days.push(d);
+  for (let n = 0; n < STRIP_AHEAD; n++) { d = weekdayOn(addDays(d, 1)); days.push(d); }
+  return days;
 }
 const yesterday = () => addDays(today(), -1);
 // The date a clean is recorded for: yesterday when ticking off on yesterday's page, otherwise today.
@@ -397,7 +415,7 @@ function balanceBadge(b) {
 }
 
 /* ---------- 6. Screens ---------- */
-const ui = { tab: 'round', day: today(), search: '' };
+const ui = { tab: 'round', day: weekdayOn(today()), search: '' };
 const viewEl = $('#view');
 
 function show(tab) {
@@ -407,7 +425,7 @@ function show(tab) {
 }
 function render() {
   try {
-    if (ui.day < yesterday()) ui.day = today();  // the app was left open overnight
+    if (!stripDays().includes(ui.day)) ui.day = firstWorkDay();  // the app was left open overnight
     $('#title').textContent = data.businessName || APP.name;
     $('#appVer').textContent = 'v' + APP.version;
     $('#headDate').textContent = new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
@@ -456,9 +474,9 @@ function renderRound() {
     return;
   }
   let strip = '<div class="days" id="days">';
-  for (const i of DAY_OFFSETS) {
-    const d = addDays(t, i), n = jobsFor(d).length;
-    const label = i === -1 ? 'Yest' : i === 0 ? 'Today' : i === 1 ? 'Tmrw' : parseDate(d).toLocaleDateString('en-GB', { weekday: 'short' });
+  for (const d of stripDays()) {
+    const n = jobsFor(d).length;
+    const label = d === yesterday() ? 'Yest' : d === t ? 'Today' : d === addDays(t, 1) ? 'Tmrw' : parseDate(d).toLocaleDateString('en-GB', { weekday: 'short' });
     strip += '<button class="day' + (d === ui.day ? ' on' : '') + (n ? '' : ' empty') + '" data-action="pickDay" data-day="' + d + '">' +
       '<b>' + label + '</b><span>' + Number(d.slice(8)) + ' ' + parseDate(d).toLocaleDateString('en-GB', { month: 'short' }) + '</span><span class="n">' + n + '</span></button>';
   }
@@ -856,7 +874,7 @@ function handleMacFile(file) {
       if (!ok) { Log.info('load.cancelled', { kept: kept.total, lost: kept.lost }); return; }
       data = next;
       if (save('load.done', { customers: data.customers.length, kept: kept.total, lost: kept.lost })) toast('Round loaded: ' + plural(data.customers.length, 'customer') + '.');
-      ui.day = today(); ui.tab = 'round';
+      ui.day = firstWorkDay(); ui.tab = 'round';
       render();
     });
   };
